@@ -1,18 +1,28 @@
 import { useEffect, useState } from 'react'
-import { Alert, Linking, StyleSheet, View } from 'react-native'
+import { Alert, AppState, Linking, StyleSheet, View } from 'react-native'
 import * as Location from 'expo-location'
 import * as Haptics from 'expo-haptics'
 import { Ionicons } from '@expo/vector-icons'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { flushPunches, pendingPunches, queuePunch } from '@/lib/offlinePunches'
 import { attendance, queryKeys } from '@/api/endpoints'
 import { errorCode, errorMessage } from '@/api/client'
 import { colors, font, radius, space } from '@/theme'
 import { formatMinutes, formatTime, isoDate } from '@/lib/format'
 import { Banner, Button, Card, Row, StatusBadge, Text } from './ui'
 
-const LOCATION_TIMEOUT_MS = 20_000
+const NO_FIX = 'We couldn’t get your location. Move near a window or outdoors, check that location is on, and try again.'
 
-/** The phone's position for the geo-fence check; asks for permission once. Balanced accuracy is plenty for a workplace radius and fixes much faster than GPS-only. */
+/** A promise's value, or null once `ms` pass or it fails: the punch button never spins forever. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([p.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))])
+}
+
+/**
+ * The phone's position for the geo-fence check; asks for permission once. Tries a fix from the
+ * last minute, then network-assisted (fast indoors), then GPS (works without Wi-Fi / mobile data
+ * positioning), then a fix from the last few minutes. Fake-GPS ("mock location") apps are refused.
+ */
 async function currentPosition(): Promise<{ latitude: number; longitude: number } | null> {
   const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync()
   if (status !== 'granted') {
@@ -21,22 +31,38 @@ async function currentPosition(): Promise<{ latitude: number; longitude: number 
       canAskAgain ? [{ text: 'OK' }] : [{ text: 'Cancel', style: 'cancel' }, { text: 'Open settings', onPress: () => Linking.openSettings() }])
     return null
   }
-  // A recent fix is fine; otherwise ask for a fresh one, but never leave the button spinning forever.
-  const recent = await Location.getLastKnownPositionAsync({ maxAge: 60_000, requiredAccuracy: 150 }).catch(() => null)
-  const pos = recent ?? await Promise.race([
-    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error('We couldn’t get your location. Move to an open area, check that location is on, and try again.')), LOCATION_TIMEOUT_MS)),
-  ])
+  if (!(await Location.hasServicesEnabledAsync().catch(() => true))) {
+    // Android shows its own "turn on location" dialog; declining it rejects.
+    await Location.enableNetworkProviderAsync().catch(() => { throw new Error('Turn on location on your phone to punch.') })
+  }
+
+  const pos = await Location.getLastKnownPositionAsync({ maxAge: 60_000, requiredAccuracy: 150 }).catch(() => null)
+    ?? await within(Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }), 10_000)
+    ?? await within(Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }), 15_000)
+    ?? await Location.getLastKnownPositionAsync({ maxAge: 5 * 60_000, requiredAccuracy: 300 }).catch(() => null)
+  if (!pos) throw new Error(NO_FIX)
+  if (pos.mocked) throw new Error('A fake-location app is active on this phone. Turn it off (Developer options → mock location app) and try again.')
   return { latitude: pos.coords.latitude, longitude: pos.coords.longitude }
 }
 
-function useClock() {
+function useNow(everyMs: number) {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 1000)
+    const t = setInterval(() => setNow(new Date()), everyMs)
     return () => clearInterval(t)
-  }, [])
+  }, [everyMs])
   return now
+}
+
+/** The ticking clock re-renders only itself, not the whole card, every second. */
+function LiveClock() {
+  const now = useNow(1000)
+  return (
+    <Row gap={6} style={{ alignItems: 'flex-end', marginTop: 6 }}>
+      <Text style={styles.clock}>{now.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })}</Text>
+      <Text style={styles.seconds}>{String(now.getSeconds()).padStart(2, '0')}</Text>
+    </Row>
+  )
 }
 
 /**
@@ -46,7 +72,7 @@ function useClock() {
  */
 export function PunchCard({ employeeId }: { employeeId: number }) {
   const qc = useQueryClient()
-  const now = useClock()
+  const now = useNow(30_000) // the worked-time counter and the date only need minute precision
   const today = isoDate(now)
   const [notice, setNotice] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null)
   const [phase, setPhase] = useState<'locating' | 'sending' | null>(null)
@@ -56,6 +82,29 @@ export function PunchCard({ employeeId }: { employeeId: number }) {
     queryFn: () => attendance.list({ employee_id: employeeId, date: today, per_page: 1 }).then((r) => r.data[0] ?? null),
     refetchInterval: 5 * 60_000,
   })
+  // Punches saved on this phone while offline, waiting to be sent.
+  const { data: queued = [] } = useQuery({ queryKey: ['offline-punches', employeeId], queryFn: () => pendingPunches(employeeId), staleTime: Infinity })
+
+  // Send waiting punches when the app opens and whenever the connection comes back.
+  useEffect(() => {
+    const flush = async () => {
+      if (!(await pendingPunches(employeeId)).length) return
+      const r = await flushPunches()
+      void qc.invalidateQueries({ queryKey: ['offline-punches'] })
+      if (r.sent) {
+        void qc.invalidateQueries({ queryKey: ['attendance'] })
+        void qc.invalidateQueries({ queryKey: ['team'] })
+        setNotice({ tone: 'success', text: `${r.sent} punch${r.sent === 1 ? '' : 'es'} saved offline ${r.sent === 1 ? 'was' : 'were'} sent.` })
+      }
+      if (r.failed.length) setNotice({ tone: 'danger', text: `A punch saved offline was not accepted: ${r.failed[0].reason}` })
+    }
+    void flush()
+    // Back online, back in the app, or every minute (Wi-Fi without internet never reports "back online").
+    const stopOnline = onlineManager.subscribe((online) => { if (online) void flush() })
+    const app = AppState.addEventListener('change', (s) => { if (s === 'active') void flush() })
+    const tick = setInterval(() => void flush(), 60_000)
+    return () => { stopOnline(); app.remove(); clearInterval(tick) }
+  }, [employeeId, qc])
 
   const punch = useMutation({
     mutationFn: async (kind: 'in' | 'out') => {
@@ -64,13 +113,25 @@ export function PunchCard({ employeeId }: { employeeId: number }) {
       const position = await currentPosition()
       if (!position) throw new Error('Location permission is needed to punch.')
       setPhase('sending')
-      return kind === 'in' ? attendance.checkIn(position) : attendance.checkOut(position)
+      try {
+        return { ...(await (kind === 'in' ? attendance.checkIn(position) : attendance.checkOut(position))), queued: false }
+      } catch (e) {
+        // No answer at all (no signal): keep the punch on the phone and send it later.
+        if ((e as { response?: unknown })?.response) throw e
+        await queuePunch({ kind, ...position, captured_at: new Date().toISOString(), employee_id: employeeId })
+        return { message: 'No connection, so your punch is saved on this phone with its time and location. It will be sent automatically when you’re back online.', queued: true }
+      }
     },
     onSettled: () => setPhase(null),
     onSuccess: (res) => {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
       setNotice({ tone: 'success', text: res.message })
+      if (res.queued) {
+        void qc.invalidateQueries({ queryKey: ['offline-punches'] })
+        return
+      }
       void qc.invalidateQueries({ queryKey: ['attendance'] })
+      void qc.invalidateQueries({ queryKey: ['team'] })
     },
     onError: (e) => {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
@@ -86,15 +147,18 @@ export function PunchCard({ employeeId }: { employeeId: number }) {
     { text: 'Punch out', style: 'destructive', onPress: () => punch.mutate('out') },
   ])
 
-  const checkedIn = !!record?.check_in
-  const checkedOut = !!record?.check_out
-  const time = now.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })
-  const seconds = String(now.getSeconds()).padStart(2, '0')
+  // A punch waiting on the phone counts, so the button moves on (in → out) even offline.
+  const queuedIn = queued.find((p) => p.kind === 'in')
+  const queuedOut = queued.find((p) => p.kind === 'out')
+  const checkedIn = !!record?.check_in || !!queuedIn
+  const checkedOut = !!record?.check_out || !!queuedOut
   const date = now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })
 
   // Running total since punch-in, until the server's worked minutes take over.
-  const runningMinutes = checkedIn && !checkedOut && record?.check_in
-    ? Math.max(0, Math.floor((now.getTime() - new Date(record.check_in).getTime()) / 60000)) : record?.worked_minutes ?? null
+  const inAt = record?.check_in ?? queuedIn?.captured_at ?? null
+  const outAt = record?.check_out ? null : queuedOut?.captured_at ?? null // a punch-out still on the phone
+  const runningMinutes = checkedIn && inAt && (!checkedOut || outAt)
+    ? Math.max(0, Math.floor(((outAt ? new Date(outAt) : now).getTime() - new Date(inAt).getTime()) / 60000)) : record?.worked_minutes ?? null
 
   return (
     <Card padded={false} style={{ overflow: 'hidden' }}>
@@ -105,22 +169,23 @@ export function PunchCard({ employeeId }: { employeeId: number }) {
             <View style={styles.idle}><Text style={styles.idleText}>Not punched in</Text></View>
           )}
         </Row>
-        <Row gap={6} style={{ alignItems: 'flex-end', marginTop: 6 }}>
-          <Text style={styles.clock}>{time}</Text>
-          <Text style={styles.seconds}>{seconds}</Text>
-        </Row>
+        <LiveClock />
       </View>
 
       <Row style={styles.times} gap={0}>
-        <TimeCell icon="log-in-outline" label="Punch in" value={formatTime(record?.check_in)} />
+        <TimeCell icon="log-in-outline" label={record?.check_in || !queuedIn ? 'Punch in' : 'In (to send)'} value={formatTime(record?.check_in ?? queuedIn?.captured_at)} />
         <View style={styles.sep} />
-        <TimeCell icon="log-out-outline" label="Punch out" value={formatTime(record?.check_out)} />
+        <TimeCell icon="log-out-outline" label={record?.check_out || !queuedOut ? 'Punch out' : 'Out (to send)'} value={formatTime(record?.check_out ?? queuedOut?.captured_at)} />
         <View style={styles.sep} />
-        <TimeCell icon="time-outline" label="Worked" value={formatMinutes(runningMinutes)} />
+        <TimeCell icon="time-outline" label="Worked" value={checkedIn && !checkedOut && runningMinutes === 0 ? '0m' : formatMinutes(runningMinutes)} />
       </Row>
 
       <View style={{ padding: space.lg, paddingTop: 4, gap: space.md }}>
         {notice && <Banner tone={notice.tone} text={notice.text} />}
+        {queued.length > 0 && !notice && (
+          <Banner tone="warning" icon="cloud-offline-outline"
+            text={`${queued.length} punch${queued.length === 1 ? '' : 'es'} saved on this phone, waiting for a connection to send.`} />
+        )}
         {checkedOut ? (
           <Row style={styles.done}>
             <Ionicons name="checkmark-circle" size={20} color={colors.success} />

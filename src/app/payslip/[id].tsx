@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { Platform, StyleSheet, View } from 'react-native'
 import { Stack, useLocalSearchParams } from 'expo-router'
 import { useQuery } from '@tanstack/react-query'
 import { File, Paths } from 'expo-file-system'
@@ -14,12 +14,12 @@ import { MONTHS, money } from '@/lib/format'
 import { payslipView } from '@/lib/payslip'
 
 function Lines({ title, lines, total, label, currency, tone }: {
-  title: string; lines: PayslipLine[]; total: number; label: string; currency: string; tone: 'success' | 'danger'
+  title: string; lines: PayslipLine[]; total: number; label: string; currency: string; tone: 'success' | 'danger' | 'neutral'
 }) {
   return (
     <Card padded={false}>
       <Row style={styles.head}>
-        <View style={[styles.dot, { backgroundColor: tone === 'success' ? colors.success : colors.danger }]} />
+        <View style={[styles.dot, { backgroundColor: tone === 'success' ? colors.success : tone === 'danger' ? colors.danger : colors.textMuted }]} />
         <Text variant="subheading">{title}</Text>
       </Row>
       {lines.length === 0 && <Text variant="muted" style={{ paddingHorizontal: space.lg, paddingBottom: space.md }}>None</Text>}
@@ -66,7 +66,7 @@ export default function PayslipScreen() {
       const target = new File(Paths.cache, `Payslip-${run?.year ?? ''}-${String(run?.month ?? '').padStart(2, '0')}-${p.id}.pdf`)
       const file = await File.downloadFileAsync(`${API_URL}${payslips.pdfUrl(p.id)}`, target, {
         idempotent: true,
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf', 'X-Client': 'mobile-android', 'X-App-Version': APP_VERSION },
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/pdf', 'X-Client': `mobile-${Platform.OS}`, 'X-App-Version': APP_VERSION },
       })
       await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', dialogTitle: `Payslip ${title}`, UTI: 'com.adobe.pdf' })
     } catch (e) {
@@ -97,6 +97,10 @@ export default function PayslipScreen() {
           )}
           <Lines title="Earnings" lines={view.earnings} total={view.gross} label="Gross earnings" currency={currency} tone="success" />
           <Lines title="Deductions" lines={view.deductions} total={view.totalDeductions} label="Total deductions" currency={currency} tone="danger" />
+          {view.employer.length > 0 && view.employerCost !== null && (
+            <Lines title="Employer contributions" lines={view.employer} total={view.employerCost} label="Cost to company" currency={currency} tone="neutral" />
+          )}
+          {!!view.tdsNote && <Text variant="muted" style={{ fontSize: font.xs, lineHeight: 17 }}>{view.tdsNote}</Text>}
           {downloadError && <Banner text={downloadError} />}
           <Button title="Download PDF" icon="download-outline" size="lg" loading={downloading} onPress={download} />
           <Text variant="muted" style={{ textAlign: 'center', fontSize: font.xs }}>Opens the share sheet — save to Files or send it on.</Text>

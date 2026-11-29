@@ -1,14 +1,14 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import { Alert, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ionicons } from '@expo/vector-icons'
 import { leave, queryKeys } from '@/api/endpoints'
 import { errorMessage } from '@/api/client'
 import type { Leave, LeaveBalance } from '@/api/types'
 import { useEmployeeId } from '@/store/auth'
-import { Banner, Button, Card, Empty, Row, SectionHeader, StatusBadge, Text, ListSkeleton, Skeleton } from '@/components/ui'
+import { Banner, Button, Card, Empty, Loading, Row, SectionHeader, StatusBadge, Text, ListSkeleton, Skeleton } from '@/components/ui'
 import { colors, font, radius, space } from '@/theme'
 import { days, formatDay } from '@/lib/format'
 
@@ -62,7 +62,14 @@ export default function LeaveScreen() {
   const year = new Date().getFullYear()
 
   const balances = useQuery({ queryKey: queryKeys.balances(employeeId ?? 0, year), queryFn: () => leave.balances(employeeId!, year), enabled: !!employeeId })
-  const mine = useQuery({ queryKey: queryKeys.myLeaves, queryFn: () => leave.mine().then((r) => r.data) })
+  // All my requests, a page at a time as the list scrolls.
+  const mine = useInfiniteQuery({
+    queryKey: queryKeys.myLeaves,
+    queryFn: ({ pageParam }) => leave.mine(pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.meta.current_page < last.meta.last_page ? last.meta.current_page + 1 : undefined),
+  })
+  const requests = useMemo(() => mine.data?.pages.flatMap((p) => p.data) ?? [], [mine.data])
 
   const cancel = useMutation({
     mutationFn: (l: Leave) => leave.cancel(l.id),
@@ -95,7 +102,10 @@ export default function LeaveScreen() {
   return (
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.canvas }}>
       <FlatList
-        data={mine.data ?? []}
+        data={requests}
+        onEndReached={() => { if (mine.hasNextPage && !mine.isFetchingNextPage) void mine.fetchNextPage() }}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={mine.isFetchingNextPage ? <Loading /> : undefined}
         keyExtractor={(l) => String(l.id)}
         renderItem={({ item }) => <LeaveRow item={item} onCancel={askCancel} cancelling={cancel.isPending} />}
         ListHeaderComponent={header}

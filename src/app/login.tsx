@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, type TextInput } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
+import { router } from 'expo-router'
+import { Ionicons } from '@expo/vector-icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { auth, mobile } from '@/api/endpoints'
 import { APP_VERSION, errorCode, errorMessage } from '@/api/client'
 import { useAuth } from '@/store/auth'
 import { Banner, Button, Input, Text } from '@/components/ui'
-import { colors, font, radius, space } from '@/theme'
+import { colors, font, space } from '@/theme'
 
 const isNewer = (a: string, b: string) => {
   const pa = a.split('.').map(Number)
@@ -93,6 +95,10 @@ export default function LoginScreen() {
           </View>
 
           <View style={{ flex: 1 }} />
+          <Pressable onPress={() => router.push('/kiosk-setup')} hitSlop={8} style={styles.kiosk} accessibilityRole="button">
+            <Ionicons name="tablet-portrait-outline" size={16} color={colors.textSecondary} />
+            <Text variant="caption" style={{ fontWeight: '600' }}>Use as shop punch device</Text>
+          </Pressable>
           <Text variant="muted" style={{ textAlign: 'center', fontSize: font.xs }}>
             PeopleNex HRMS · by Sysnac · v{APP_VERSION}
           </Text>
@@ -107,5 +113,5 @@ const styles = StyleSheet.create({
   brand: { alignItems: 'flex-start' },
   logo: { width: 210, height: 64 },
   link: { color: colors.brand, fontWeight: '600', fontSize: font.sm },
-  card: { borderRadius: radius.lg },
+  kiosk: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, alignSelf: 'center', paddingVertical: 8, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
 })

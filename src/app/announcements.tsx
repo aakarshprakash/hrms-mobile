@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { FlatList, RefreshControl, View } from 'react-native'
+import { useEffect, useRef } from 'react'
+import { Alert, FlatList, RefreshControl, View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { announcements, queryKeys } from '@/api/endpoints'
 import { errorMessage } from '@/api/client'
@@ -8,7 +8,9 @@ import { Badge, Banner, Button, Card, Empty, Row, Text, ListSkeleton } from '@/c
 import { colors, font, space } from '@/theme'
 import { relative } from '@/lib/format'
 
-const plain = (html: string) => html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim()
+const plain = (html: string) => html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<[^>]+>/g, '')
+  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, '\'').replace(/&amp;/g, '&')
+  .replace(/\n{3,}/g, '\n\n').trim()
 
 function Item({ a, onAck, acking }: { a: Announcement; onAck: (a: Announcement) => void; acking: boolean }) {
   return (
@@ -35,13 +37,17 @@ export default function AnnouncementsScreen() {
   const ack = useMutation({
     mutationFn: (a: Announcement) => announcements.acknowledge(a.id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: queryKeys.announcements }) },
+    onError: (e) => Alert.alert('Could not save', errorMessage(e)),
   })
 
-  // Seen = read; mark the unread ones once the list is shown.
+  // Seen = read; mark the unread ones once the list is shown. Each one is tried once per visit,
+  // so a failing call can't refetch → retry in a loop.
+  const tried = useRef(new Set<number>())
   useEffect(() => {
-    const unread = (data?.data ?? []).filter((a) => !a.read_at)
+    const unread = (data?.data ?? []).filter((a) => !a.read_at && !tried.current.has(a.id))
     if (!unread.length) return
-    Promise.all(unread.map((a) => announcements.read(a.id).catch(() => null)))
+    unread.forEach((a) => tried.current.add(a.id))
+    void Promise.all(unread.map((a) => announcements.read(a.id).catch(() => null)))
       .then(() => qc.invalidateQueries({ queryKey: queryKeys.announcements }))
   }, [data, qc])
 

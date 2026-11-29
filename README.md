@@ -12,8 +12,38 @@ Built with Expo (SDK 58), React Native 0.88 (New Architecture, Hermes), TypeScri
 | **Attendance** | Month view with present / late / absent / leave counts and every day's in, out and worked time; request a correction |
 | **Leave** | Balances per type, my requests (cancel while pending), apply with the server's live quote (days counted, balance after, policy warnings) |
 | **Pay** | Published payslips, latest highlighted; payslip detail with LOP shown as a deduction; PDF download and share |
-| **Me** | Profile, notifications, announcements, holidays, approvals (approvers), change password, sign out |
-| **Approvals** | Leave, attendance corrections and overtime waiting for me: approve or reject |
+| **Team** (managers, branch admins, HR, admins) | Today's strength (present / scheduled), late, not in, on leave, off; past days; branch filter; search; each person's punches with time, source, nearest work site, distance, *outside geo-fence* flag and a map link; call button |
+| **Me** | Profile and role, notifications, announcements, holidays, approvals (approvers), payslips (managers / admins), change password, sign out |
+| **Approvals** | Leave (with balance after), attendance corrections and overtime waiting for me: approve, or reject with an optional note |
+
+**Minimum staffing (coverage)** — on the Team tab (today) and Home: each team with a minimum (coverage rules, set on the web
+under Attendance → Team coverage) as present / required with *Covered / At risk / Short*, who is not in or on leave, and the next
+14 days with approved and pending leave counted. Approvals warn when approving a leave takes a team below its minimum, and the
+server's short-staffing alert (`attendance:check-coverage`) opens the Team tab. API: `/coverage/today`, `/coverage/forecast`,
+`/leaves/{id}/coverage`.
+
+Who sees what: the **Team** tab needs `attendance.view` or `attendance.manage` (it replaces the Pay tab; payslips move under Me / Home).
+A login with no employee record (e.g. the organisation owner) gets Home, Team and Me only. Data comes from `GET /api/team/today`
+(`?date=`, `?branch_id=`, `?summary=1` for the home card), limited to the viewer's data scope (team / branch / company).
+
+Punching tries a recent fix, then network location, then GPS, then a fix from the last few minutes, and refuses
+fake-GPS (mock location) apps.
+
+**Offline punch** — with no connection the punch is saved on the phone with its time and location
+(`lib/offlinePunches.ts`) and sent when the app is back online, reopened, or every minute; the server accepts it
+for 24 hours, still checks the geo-fence, and marks it "sent later".
+
+**Shop punch device** — sign-in screen → "Use as shop punch device", enter the 8-letter code from the web
+(Shifts & Rules → Shop Punch Devices). Staff punch with employee code + PIN (Me → Punch PIN; 5 wrong tries lock it
+for 15 min). The device token lives in the keystore and can only punch for its branch. Long-press the clock to stop.
+
+**Salary advance** — Me / Home → Advance: ask for an amount and months to repay; owners approve in Approvals →
+Advance; payroll deducts it automatically.
+
+**Push notifications** — `lib/push.ts` registers the phone after sign-in and opens the right screen on tap. It needs
+`expo.extra.eas.projectId` (run `npx eas-cli init`) and the Firebase (FCM) key uploaded to EAS
+(`npx eas-cli credentials`); until then push stays off and nothing breaks. A build without the native module
+(an old dev client) simply has no push.
 
 ## Architecture
 

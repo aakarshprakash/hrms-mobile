@@ -1,7 +1,7 @@
 import { QueryClient, focusManager, onlineManager } from '@tanstack/react-query'
 import { AppState, Platform } from 'react-native'
 import * as Network from 'expo-network'
-import axios from 'axios'
+import { isAxiosError } from 'axios'
 
 /**
  * Server state lives in TanStack Query: cached per screen, refreshed when the
@@ -14,12 +14,14 @@ export const queryClient = new QueryClient({
       staleTime: 60_000,
       gcTime: 10 * 60_000,
       retry: (count, error) => {
-        const status = axios.isAxiosError(error) ? error.response?.status : undefined
+        const status = isAxiosError(error) ? error.response?.status : undefined
         if (status && status >= 400 && status < 500) return false
         return count < 2
       },
     },
-    mutations: { retry: false },
+    // Actions always run: offline they fail at once with "No connection" (or, for a punch, are saved
+    // on the phone) instead of waiting silently, spinner on, until the network comes back.
+    mutations: { retry: false, networkMode: 'always' },
   },
 })
 

@@ -1,7 +1,7 @@
 import { Alert, Linking, View } from 'react-native'
 import { router } from 'expo-router'
 import Constants from 'expo-constants'
-import { useAuth, useCan } from '@/store/auth'
+import { useAuth, useCan, useFeature, useRoleLabel, useTeamViewer } from '@/store/auth'
 import { APP_VERSION } from '@/api/client'
 import { Avatar, Badge, Card, Divider, ListItem, Row, Screen, Text } from '@/components/ui'
 import { colors, space } from '@/theme'
@@ -12,6 +12,9 @@ export default function MeScreen() {
   const session = useAuth((s) => s.session)
   const signOut = useAuth((s) => s.signOut)
   const can = useCan()
+  const role = useRoleLabel()
+  const teamViewer = useTeamViewer()
+  const payroll = useFeature('payroll')
   const user = session?.user
   const e = user?.employee
   const support = (Constants.expoConfig?.extra?.supportEmail as string | undefined) ?? 'support@peoplenex.online'
@@ -38,7 +41,7 @@ export default function MeScreen() {
         <Text variant="heading">{employeeName(e) || titleCase(user?.name)}</Text>
         <Text variant="caption">{session?.company?.name}</Text>
         <Row>
-          {user?.is_tenant_admin && <Badge label="Admin" tone="brand" icon="shield-checkmark" />}
+          {role && <Badge label={role} tone="brand" icon="shield-checkmark" />}
           {can('leaves.approve') && <Badge label="Approver" tone="success" icon="checkmark-done" />}
         </Row>
       </Card>
@@ -56,6 +59,12 @@ export default function MeScreen() {
       </Card>
 
       <Card padded={false}>
+        {teamViewer && payroll && !!user?.employee_id && (
+          <><ListItem icon="wallet-outline" title="My payslips" tone="success" onPress={() => router.push('/payslips')} /><Divider /></>
+        )}
+        {payroll && !!user?.employee_id && (
+          <><ListItem icon="cash-outline" title="Salary advance" subtitle="Ask for part of your salary early" tone="success" onPress={() => router.push('/advances')} /><Divider /></>
+        )}
         <ListItem icon="notifications-outline" title="Notifications" onPress={() => router.push('/notifications')} />
         <Divider />
         <ListItem icon="megaphone-outline" title="Announcements" tone="violet" onPress={() => router.push('/announcements')} />
@@ -67,6 +76,9 @@ export default function MeScreen() {
       <Card padded={false}>
         <ListItem icon="key-outline" title="Change password" tone="neutral" onPress={() => router.push('/change-password')} />
         <Divider />
+        {!!user?.employee_id && (
+          <><ListItem icon="keypad-outline" title="Punch PIN" subtitle="For the shop punch device" tone="neutral" onPress={() => router.push('/punch-pin')} /><Divider /></>
+        )}
         <ListItem icon="help-buoy-outline" title="Help & support" subtitle={support} tone="neutral" onPress={() => Linking.openURL(`mailto:${support}`)} />
         <Divider />
         <ListItem icon="log-out-outline" title="Sign out" tone="danger" onPress={confirmSignOut} chevron={false} />

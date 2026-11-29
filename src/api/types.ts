@@ -156,8 +156,10 @@ export interface PayslipBreakdown {
   statutory_deductions?: { rule_type: string; amount: number }[]
   ot_pay?: number | string
   lop?: { days?: number; amount?: number | null }
-  attendance?: { basis_days?: number; payable_days?: number; lop_days?: number }
-  totals?: { gross?: number; deductions?: number; net?: number; lop?: number }
+  attendance?: { basis_days?: number; payable_days?: number; lop_days?: number; absent_days?: number; half_days?: number; late_marks?: number }
+  totals?: { gross?: number; deductions?: number; net?: number; lop?: number; employer_cost?: number }
+  employer_contributions?: PayslipLine[]
+  statutory?: { tds?: { mode?: string; regime?: string; taxable_income?: number; annual_tax?: number; tds_to_date?: number; months_remaining?: number } }
 }
 
 export interface Approval {
@@ -174,6 +176,7 @@ export interface Approval {
   days?: string | number
   reason?: string | null
   leave_type?: { name: string } | null
+  balance?: number | null
   // regularization
   date?: string
   requested_check_in?: string | null
@@ -215,4 +218,128 @@ export interface MobileConfig {
   android_url: string | null
   ios_url: string | null
   message: string | null
+}
+
+export type TeamStatus = 'present' | 'late' | 'not_in' | 'on_leave' | 'off'
+
+export interface TeamPunch {
+  at: string | null
+  direction: 'in' | 'out' | null
+  source: string
+  latitude: number | null
+  longitude: number | null
+  site: string | null
+  distance_m: number | null
+  outside: boolean
+  exempt: boolean
+  offline: boolean
+}
+
+export interface TeamMember {
+  id: number
+  name: string
+  employee_code: string
+  designation: string | null
+  department: string | null
+  branch: string | null
+  phone: string | null
+  status: TeamStatus
+  off_reason: string | null
+  leave: { type: string | null; color: string | null; half_day_session: string | null; back_on: string } | null
+  check_in: string | null
+  check_out: string | null
+  late_by_minutes: number | null
+  worked_minutes: number | null
+  outside: boolean
+  punches: TeamPunch[]
+}
+
+export interface TeamCounts {
+  total: number
+  present: number
+  on_time: number
+  late: number
+  not_in: number
+  on_leave: number
+  off: number
+  outside: number
+  scheduled: number
+}
+
+export interface TeamDay {
+  date: string
+  today: string
+  counts: TeamCounts
+  branches: { id: number; name: string }[]
+  people: TeamMember[] | null
+}
+
+export type CoverageStatus = 'ok' | 'at_risk' | 'short'
+
+/** One team's day against its minimum staffing (a coverage rule, or a department with no minimum). */
+export interface CoverageTeam {
+  key: string
+  name: string
+  rule_id: number | null
+  branch: string | null
+  department: string | null
+  designation: string | null
+  min_present: number | null
+  check_at: string | null
+  headcount: number
+  scheduled: number
+  present: number
+  on_leave: number
+  pending_leave: number
+  not_in: number
+  expected: number
+  off_day: boolean
+  status: CoverageStatus
+  people_on_leave: { name: string; code: string; leave: string | null; pending: boolean }[]
+  people_not_in: { name: string; code: string }[]
+}
+
+export interface CoverageToday {
+  date: string
+  teams: CoverageTeam[]
+  summary: { short: number; at_risk: number; teams: number }
+}
+
+export interface CoverageForecastDay {
+  status: CoverageStatus
+  scheduled: number
+  expected: number
+  on_leave: number
+  pending_leave: number
+  off_day: boolean
+  people_on_leave: { name: string; code: string; leave: string | null; pending: boolean }[]
+}
+
+export interface CoverageForecast {
+  dates: string[]
+  rules: { rule_id: number; name: string; min_present: number; days: Record<string, CoverageForecastDay> }[]
+}
+
+export interface LeaveImpact { rule: string; date: string; expected: number; required: number }
+
+export interface AdvanceRequest {
+  id: number
+  employee: { id: number; name: string; employee_code: string; designation: string | null } | null
+  amount: number
+  recover_months: number
+  emi: number
+  reason: string | null
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
+  decision_note: string | null
+  decided_by: string | null
+  decided_at: string | null
+  created_at: string
+}
+
+export interface AdvanceList {
+  data: AdvanceRequest[]
+  /** The signed-in employee's own position: what's still owed and what comes off next. */
+  mine: { outstanding: number; next_deduction: number; next_month: string | null; pending: number } | null
+  /** Requests waiting for a payroll manager (0 for everyone else). */
+  pending: number
 }

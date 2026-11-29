@@ -1,4 +1,4 @@
-import axios, { AxiosError } from 'axios'
+import axios, { AxiosError, isAxiosError } from 'axios'
 import Constants from 'expo-constants'
 import * as Application from 'expo-application'
 import { Platform } from 'react-native'
@@ -69,7 +69,7 @@ api.interceptors.response.use(
 
 /** A human sentence for any failed request: the first validation error, the server's message, or the network problem. */
 export function errorMessage(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
-  if (axios.isAxiosError(error)) {
+  if (isAxiosError(error)) {
     if (!error.response) {
       return error.code === 'ECONNABORTED' ? 'The server took too long to answer. Check your connection and try again.'
         : 'No connection to PeopleNex. Check your internet and try again.'
@@ -82,5 +82,5 @@ export function errorMessage(error: unknown, fallback = 'Something went wrong. P
 }
 
 export function errorCode(error: unknown): string | undefined {
-  return axios.isAxiosError(error) ? (error.response?.data as { code?: string } | undefined)?.code : undefined
+  return isAxiosError(error) ? (error.response?.data as { code?: string } | undefined)?.code : undefined
 }
