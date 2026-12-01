@@ -10,6 +10,11 @@ export interface PayslipView {
   lop: number
   lopDays: number
   attendance: { label: string; value: string }[]
+  /** Employer PF / ESI etc. (v2), with the cost to company. */
+  employer: PayslipLine[]
+  employerCost: number | null
+  /** One line explaining how TDS was worked out, when income tax applies. */
+  tdsNote: string | null
 }
 
 /**
@@ -63,8 +68,20 @@ export function payslipView(p: Payslip): PayslipView {
     ['Pay days', att?.basis_days ?? p.days_in_period],
     ['Payable', att?.payable_days ?? p.payable_days],
     ['LOP', att?.lop_days ?? p.lop_days],
+    ...(Number(att?.late_marks) > 0 ? [['Late marks', att?.late_marks]] : []),
   ].filter(([, v]) => v !== undefined && v !== null)
     .map(([label, v]) => ({ label: String(label), value: String(Number(v)) }))
+
+  // Cost to company = earned gross + the employer's contributions, so list the gross first and the lines add up.
+  const contributions = v2 ? (b.employer_contributions ?? []).filter((e) => Number(e.amount) > 0) : []
+  const employer = contributions.length
+    ? [{ name: 'Gross earned', amount: Number(p.gross_pay) }, ...contributions.map((e) => ({ name: e.name, amount: e.amount ?? 0, note: e.note }))]
+    : []
+  const tds = b.statutory?.tds
+  const inr = (n?: number) => `₹${Math.round(Number(n ?? 0)).toLocaleString('en-IN')}`
+  const tdsNote = tds?.mode === 'income_tax'
+    ? `TDS (${tds.regime ?? 'new'} regime): projected taxable income ${inr(tds.taxable_income)}, annual tax ${inr(tds.annual_tax)}, deducted so far ${inr(tds.tds_to_date)}, spread over ${tds.months_remaining ?? 0} remaining month(s).`
+    : null
 
   return {
     earnings,
@@ -75,5 +92,8 @@ export function payslipView(p: Payslip): PayslipView {
     lop,
     lopDays,
     attendance,
+    employer,
+    employerCost: employer.length && b.totals?.employer_cost !== undefined ? Number(b.totals.employer_cost) : null,
+    tdsNote,
   }
 }

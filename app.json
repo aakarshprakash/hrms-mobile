@@ -3,7 +3,7 @@
     "name": "PeopleNex",
     "slug": "peoplenex",
     "scheme": "peoplenex",
-    "version": "1.0.1",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "online.peoplenex.app",
-      "versionCode": 2,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#ffffff",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -52,6 +52,12 @@
         }
       ],
       "@react-native-community/datetimepicker",
+      [
+        "expo-notifications",
+        {
+          "color": "#2563eb"
+        }
+      ],
       "./plugins/withShortNativePaths",
       "./plugins/withBrandAccent"
     ],

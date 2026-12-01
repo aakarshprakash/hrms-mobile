@@ -188,8 +188,8 @@ export const Badge = memo(function Badge({ label, tone = 'neutral', icon }: { la
 const STATUS_TONES: Record<string, Tone> = {
   present: 'success', approved: 'success', active: 'success', paid: 'success',
   late: 'warning', pending: 'warning', half_day: 'warning', early_exit: 'warning',
-  absent: 'danger', rejected: 'danger', cancelled: 'neutral',
-  on_leave: 'violet', holiday: 'brand', weekly_off: 'neutral',
+  absent: 'danger', rejected: 'danger', cancelled: 'neutral', not_in: 'danger',
+  on_leave: 'violet', holiday: 'brand', weekly_off: 'neutral', off: 'neutral',
 }
 
 export function StatusBadge({ status }: { status: string }) {

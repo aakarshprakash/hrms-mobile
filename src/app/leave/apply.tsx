@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { useMemo, useState } from 'react'
+import { Alert, ScrollView, View } from 'react-native'
 import { router } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { leave, queryKeys } from '@/api/endpoints'
@@ -17,21 +17,27 @@ export default function ApplyLeaveScreen() {
   const qc = useQueryClient()
   const branchId = useAuth((s) => s.session?.user.employee?.branch_id ?? s.session?.user.branch_id)
   const today = isoDate()
-  const [typeId, setTypeId] = useState<number | null>(null)
-  const [start, setStart] = useState(today)
+  const [picked, setTypeId] = useState<number | null>(null)
+  const [start, setStartDate] = useState(today)
   const [end, setEnd] = useState(today)
   const [session, setSession] = useState<Session>('full')
   const [reason, setReason] = useState('')
 
   const types = useQuery({ queryKey: queryKeys.leaveTypes, queryFn: leave.types, staleTime: 10 * 60_000 })
   const available = useMemo(() => (types.data ?? []).filter((t) => t.is_active && (!branchId || t.branch_id === branchId)), [types.data, branchId])
-  const type = available.find((t) => t.id === typeId)
+  // The first type is preselected until the person picks one.
+  const type = available.find((t) => t.id === picked) ?? available[0]
+  const typeId = type?.id ?? null
 
-  useEffect(() => { if (!typeId && available.length) setTypeId(available[0].id) }, [available, typeId])
-  useEffect(() => { if (parseDay(end) < parseDay(start)) setEnd(start) }, [start, end])
+  // Moving the start past the end drags the end along.
+  const setStart = (v: string) => {
+    setStartDate(v)
+    if (parseDay(end) < parseDay(v)) setEnd(v)
+  }
 
   const singleDay = start === end
-  const halfDay = singleDay && session !== 'full' ? session : null
+  // Only a type that allows half days sends a session (a half day picked on another type doesn't carry over).
+  const halfDay = singleDay && type?.allow_half_day && session !== 'full' ? session : null
 
   const quote = useQuery({
     queryKey: ['leave-quote', typeId, start, end, halfDay],
@@ -42,9 +48,10 @@ export default function ApplyLeaveScreen() {
 
   const apply = useMutation({
     mutationFn: () => leave.apply({ leave_type_id: typeId!, start_date: start, end_date: end, half_day_session: halfDay, reason: reason.trim() || undefined }),
-    onSuccess: () => {
+    onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['leaves'] })
       void qc.invalidateQueries({ queryKey: ['leave-balances'] })
+      Alert.alert('Request sent', r.message || 'Your approver will review it.')
       router.back()
     },
   })

@@ -1,6 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native'
-import { Stack } from 'expo-router'
+import { router, Stack, type Href } from 'expo-router'
+import { Ionicons } from '@expo/vector-icons'
+import { useAuth } from '@/store/auth'
+import { targetContext, targetFor } from '@/lib/notificationTargets'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { notifications, queryKeys } from '@/api/endpoints'
 import { errorMessage } from '@/api/client'
@@ -9,6 +12,9 @@ import { colors, font, radius, space, type Tone } from '@/theme'
 import { relative } from '@/lib/format'
 
 const ICONS: [RegExp, IconName, Tone][] = [
+  [/coverage/, 'people-outline', 'danger'],
+  [/daily_summary/, 'stats-chart-outline', 'brand'],
+  [/advance/, 'cash-outline', 'success'],
   [/leave/, 'airplane-outline', 'violet'],
   [/payslip|payroll|salary/, 'wallet-outline', 'success'],
   [/attendance|regulari|punch|late/, 'time-outline', 'warning'],
@@ -23,6 +29,8 @@ function iconFor(event: string): [IconName, Tone] {
 
 export default function NotificationsScreen() {
   const qc = useQueryClient()
+  const session = useAuth((s) => s.session)
+  const opts = useMemo(() => targetContext(session), [session])
   const { data, isLoading, error, refetch, isRefetching } = useQuery({ queryKey: queryKeys.notifications, queryFn: () => notifications.list().then((r) => r.data) })
   const readAll = useMutation({
     mutationFn: notifications.readAll,
@@ -51,15 +59,23 @@ export default function NotificationsScreen() {
         keyExtractor={(n) => n.id}
         renderItem={({ item }) => {
           const [icon, tone] = iconFor(item.event)
+          const target = targetFor(item.event, opts)
           return (
-            <View style={[styles.row, !item.read_at && { backgroundColor: colors.brandSoft, borderColor: '#bfdbfe' }]}>
+            <Pressable
+              disabled={!target}
+              onPress={() => {
+                if (!item.read_at) void notifications.read(item.id).catch(() => null)
+                if (target) router.push(target as Href)
+              }}
+              style={[styles.row, !item.read_at && { backgroundColor: colors.brandSoft, borderColor: '#bfdbfe' }]}>
               <IconTile icon={icon} tone={tone} size={38} />
               <View style={{ flex: 1, gap: 2 }}>
                 <Text variant="body" style={{ fontWeight: '700' }}>{item.title}</Text>
                 {!!item.body && <Text variant="caption">{item.body}</Text>}
                 <Text variant="muted" style={{ fontSize: font.xs }}>{relative(item.created_at)}</Text>
               </View>
-            </View>
+              {target && <Ionicons name="chevron-forward" size={18} color={colors.textMuted} style={{ alignSelf: 'center' }} />}
+            </Pressable>
           )
         }}
         ListHeaderComponent={error ? <View style={{ marginBottom: space.md }}><Banner text={errorMessage(error)} /></View> : undefined}

@@ -12,9 +12,10 @@ const COPY = {
   MOBILE_DISABLED: { icon: 'cloud-offline-outline', title: 'The app is unavailable' },
   APP_UPDATE_REQUIRED: { icon: 'arrow-up-circle-outline', title: 'Update required' },
   MOBILE_NOT_IN_PLAN: { icon: 'lock-closed-outline', title: 'Not available for your organisation' },
+  OFFLINE: { icon: 'wifi-outline', title: 'No connection' },
 } as const
 
-/** Shown when the server closes the app: switched off, plan without the app, or an old version. */
+/** Shown when the server closes the app (switched off, plan without the app, old version) or the saved login can't be checked offline. */
 export default function BlockedScreen() {
   const blocked = useAuth((s) => s.blocked)
   const setBlocked = useAuth((s) => s.setBlocked)

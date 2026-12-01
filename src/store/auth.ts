@@ -1,19 +1,24 @@
 import { create } from 'zustand'
 import * as SecureStore from 'expo-secure-store'
+import { isAxiosError } from 'axios'
 import { configureClient, type BlockingCode } from '@/api/client'
 import { auth } from '@/api/endpoints'
 import type { Session } from '@/api/types'
 import { queryClient } from '@/lib/queryClient'
+import { unregisterPush } from '@/lib/push'
 
 const TOKEN_KEY = 'peoplenex.token'
 
 type Status = 'booting' | 'signedOut' | 'signedIn'
 
+/** Why the app is showing the "blocked" screen: the server closed it, or the saved login couldn't be checked (offline). */
+export type BlockedCode = BlockingCode | 'OFFLINE'
+
 interface AuthState {
   status: Status
   token: string | null
   session: Session | null
-  blocked: { code: BlockingCode; message: string } | null
+  blocked: { code: BlockedCode; message: string } | null
   notice: string | null
   boot: () => Promise<void>
   signIn: (email: string, password: string) => Promise<void>
@@ -46,10 +51,15 @@ export const useAuth = create<AuthState>((set, get) => ({
     try {
       const session = await auth.me()
       set({ session, status: 'signedIn' })
-    } catch {
-      // A 401 already signed us out through the client hook; any other failure (offline, or the app
-      // being switched off) keeps the token so "Try again" / the next launch can re-check it.
-      set({ status: 'signedOut' })
+    } catch (e) {
+      // A 401 already signed us out through the client hook, and a blocking 403 already set `blocked`.
+      // No answer at all (offline, server down) keeps the token and offers "Try again" instead of the
+      // sign-in screen, so a saved login survives starting the app without signal.
+      if (isAxiosError(e) && !e.response && get().token) {
+        set({ status: 'signedOut', blocked: { code: 'OFFLINE', message: 'We couldn’t reach PeopleNex. Check your internet connection and try again.' } })
+      } else {
+        set({ status: 'signedOut' })
+      }
     }
   },
 
@@ -61,7 +71,14 @@ export const useAuth = create<AuthState>((set, get) => ({
 
   signOut: async (notice) => {
     const hadToken = !!get().token
-    if (hadToken) auth.logout().catch(() => {})
+    // Stop pushes to this phone, then end the session on the server (both need the token still
+    // set); never hold the person up for more than a few seconds when offline.
+    if (hadToken) {
+      await Promise.race([
+        unregisterPush().then(() => auth.logout()).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ])
+    }
     await SecureStore.deleteItemAsync(TOKEN_KEY).catch(() => {})
     queryClient.clear()
     set({ token: null, session: null, status: 'signedOut', notice: notice ?? null })
@@ -104,4 +121,27 @@ export function useFeature(feature: string) {
 
 export function useEmployeeId() {
   return useAuth((s) => s.session?.user.employee_id ?? null)
+}
+
+/** Managers, branch admins, HR and admins: may see the team's day (strength, leave, punch locations). */
+export function useTeamViewer() {
+  return useAuth((s) => {
+    const p = s.session?.user.permissions ?? []
+    return p.includes('attendance.view') || p.includes('attendance.manage')
+  })
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  tenant_admin: 'Admin', branch_admin: 'Branch admin', hr: 'HR', manager: 'Manager',
+}
+
+/** The most senior built-in role, for the profile badge. */
+export function useRoleLabel() {
+  return useAuth((s) => {
+    const u = s.session?.user
+    if (!u) return null
+    if (u.is_tenant_admin) return 'Admin'
+    const role = ['branch_admin', 'hr', 'manager'].find((r) => u.roles?.includes(r))
+    return role ? ROLE_LABELS[role] : null
+  })
 }
